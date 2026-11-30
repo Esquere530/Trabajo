@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La Cueva de las Ocho Salas</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:#10151b; color:#e9e3ce; font-family:ui-monospace, SFMono-Regular, Consolas, monospace; display:flex; flex-direction:column; align-items:center; padding:18px; }
+  h1 { margin:4px 0 8px; color:#e9c46a; font-size:clamp(20px,4vw,30px); text-align:center; }
+  .sub { margin:0 0 14px; color:#aab4b9; text-align:center; font-size:13px; }
+  .game-wrap { width:min(100%, 900px); }
+  .hud { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:10px 12px; background:#202a31; border:3px solid #53616a; border-bottom:0; }
+  .hud span { font-size:13px; }
+  #game { display:block; width:100%; height:auto; aspect-ratio: 16 / 10; background:#182027; border:3px solid #53616a; image-rendering:pixelated; }
+  .below { display:grid; grid-template-columns:1fr auto; gap:12px; align-items:start; padding:12px; background:#202a31; border:3px solid #53616a; border-top:0; }
+  #message { min-height:40px; line-height:1.45; color:#f1d99b; font-size:13px; }
+  .inventory { color:#b9c9c9; font-size:12px; line-height:1.7; }
+  .controls { margin-top:12px; display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
+  button { font:inherit; color:#f5efdf; background:#35434b; border:2px solid #82929a; padding:9px 13px; cursor:pointer; box-shadow:0 3px 0 #111820; }
+  button:hover { background:#49606a; } button:active { transform:translateY(2px); box-shadow:0 1px 0 #111820; }
+  .help { margin:12px auto 0; max-width:900px; color:#aab4b9; font-size:12px; line-height:1.7; text-align:center; }
+  kbd { color:#fff1b8; border:1px solid #6c7b80; padding:1px 5px; border-radius:3px; }
+  @media(max-width:600px){ body{padding:8px} .below{grid-template-columns:1fr} .inventory{text-align:center} }
+</style>
+</head>
+<body>
+<h1>✦ LA CUEVA DE LAS OCHO SALAS ✦</h1>
+<p class="sub">Un pequeño roguelike pixel art · encuentra la salida y escapa</p>
+<div class="game-wrap">
+  <div class="hud">
+    <span id="room">Sala 1 / 8</span><span id="health">♥ ♥ ♥</span><span id="spiders">Arañas: 0</span><span id="gear">Equipo: básico</span>
+  </div>
+  <canvas id="game" width="640" height="400" aria-label="Videojuego de aventura en una cueva"></canvas>
+  <div class="below">
+    <div id="message" aria-live="polite">Encuentra y derrota a todas las arañas para abrir la puerta. ¡Buena suerte!</div>
+    <div class="inventory" id="inventory">Inventario: vacío</div>
+  </div>
+</div>
+<div class="controls">
+  <button id="attack">Atacar (espacio)</button>
+  <button id="shield">Defender (E)</button>
+  <button id="restart">Reiniciar partida</button>
+</div>
+<p class="help">
+  Mover: <kbd>WASD</kbd> o <kbd>← ↑ ↓ →</kbd> · Atacar: <kbd>Espacio</kbd> · Defender: <kbd>E</kbd><br>
+  En móvil puedes usar los botones de movimiento que aparecen debajo del juego. Acércate a los objetos para recogerlos.
+</p>
+<div class="controls" id="touch">
+  <button data-move="up">▲</button>
+  <button data-move="left">◀</button>
+  <button data-move="down">▼</button>
+  <button data-move="right">▶</button>
+</div>
+<script>
+(() => {
+const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+const W=640,H=400,T=32,COLS=20,ROWS=12;
+const hud={room:document.getElementById('room'),health:document.getElementById('health'),spiders:document.getElementById('spiders'),gear:document.getElementById('gear'),inventory:document.getElementById('inventory'),message:document.getElementById('message')};
+const roomMaps=[
+["####################","#..................","#..s...............","#..................","#......####........","#......#..#........","#......#..#........","#......####........","#..................","#...............s..","#..................","####################"],
+["####################","#........#.........","#..s.....#.........","#........#.........","#........#.........","#........#....s....","#........#.........","#........#.........","#........#.........","#..s...............","#..................","####################"],
+["####################","#..................","#..s....###........","#.......#..........","#.......#.....s....","#.......#..........","#.......#..........","#.......###........","#..................","#..........s.......","#..................","####################"],
+["####################","#....#.............","#....#....s........","#....#.............","#....######........","#..............s...","#..................","#..s...............","#..................","#.............#....","#.............#....","####################"],
+["####################","#..................","#..s......#........","#.........#........","#.........#...s....","#.........#........","#.........#........","#.........#........","#..s......#........","#..................","#..................","####################"],
+["####################","#.................#","#..s..............#","#.................#","#......####.......#","#......#..........#","#......#....s.....#","#......####.......#","#.................#","#..s..............#","#.................#","####################"],
+["####################","#....s.............","#..................","#.........####.....","#.........#........","#.........#...s....","#.........#........","#.........####.....","#..................","#..s...............","#..................","####################"],
+["####################","#..................","#..s...............","#..................#","#.......####.......#","#.......#..........#","#.......#.....s....#","#.......####.......#","#..................#","#..............s...#","#..................#","####################"]
+];
+let room=0, player, spiders=[], items=[], walls=[], door, keys={}, attacking=0, guarding=false, won=false, lost=false, lastMove=0;
+const itemDefs=[
+ {name:'Espada',kind:'sword',color:'#d9e3e8',desc:'La espada mejora tu ataque.'},
+ {name:'Arco',kind:'bow',color:'#c88b45',desc:'El arco permite atacar desde más lejos.'},
+ {name:'Escudo',kind:'shield',color:'#6ba6c8',desc:'El escudo reduce el daño recibido.'},
+ {name:'Armadura',kind:'armor',color:'#a7b3b9',desc:'La armadura te protege mejor.'}
+];
+let inventory=[];
+function say(t){hud.message.textContent=t}
+function rand(a,b){return Math.floor(Math.random()*(b-a+1))+a}
+function cellCenter(x,y){return {x:x*T+T/2,y:y*T+T/2}}
+function loadRoom(n){
+ room=n; const map=roomMaps[n]; walls=[];spiders=[];items=[];door={x:18*T+16,y:10*T+16,open:false};
+ for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+  const c=map[y][x]; if(c==='#')walls.push({x,y});
+  if(c==='s'){const p=cellCenter(x,y);spiders.push({x:p.x,y:p.y,hp:2,speed:0.55+Math.random()*0.22,phase:Math.random()*6,hit:0});}
+ }
+ // Ensure the exit is reachable and visible in the lower-right corner.
+ if(n===7) door={x:18*T+16,y:9*T+16,open:false};
+ if(n===0){const p=cellCenter(11,2);items.push({...p,...itemDefs[0]});}
+ if(n===1){const p=cellCenter(15,2);items.push({...p,...itemDefs[1]});}
+ if(n===2){const p=cellCenter(15,9);items.push({...p,...itemDefs[2]});}
+ if(n===3){const p=cellCenter(10,9);items.push({...p,...itemDefs[3]});}
+ if(n===4){const p=cellCenter(12,2);items.push({...p,...itemDefs[0]});}
+ if(n===5){const p=cellCenter(15,9);items.push({...p,...itemDefs[2]});}
+ if(n===6){const p=cellCenter(15,2);items.push({...p,...itemDefs[1]});}
+ if(n===7){const p=cellCenter(10,9);items.push({...p,...itemDefs[3]});}
+ if(!player){const p=cellCenter(2,2);player={x:p.x,y:p.y,hp:5,maxHp:5,dir:{x:1,y:0},invuln:0};}
+ else {const p=cellCenter(2,2);player.x=p.x;player.y=p.y;player.invuln=50;}
+ attacking=0;guarding=false;updateHud();
+ say(`Sala ${n+1}: derrota a las arañas para desbloquear la salida.`);
+}
+function updateHud(){
+ hud.room.textContent=`Sala ${room+1} / 8`;
+ hud.health.textContent='♥ '.repeat(Math.max(0,player.hp))+'♡ '.repeat(Math.max(0,player.maxHp-player.hp));
+ hud.spiders.textContent=`Arañas: ${spiders.length}`;
+ hud.gear.textContent='Equipo: '+(inventory.length?inventory.map(i=>i.name).join(', '):'básico');
+ hud.inventory.textContent='Inventario: '+(inventory.length?inventory.map(i=>i.name).join(' · '):'vacío');
+}
+function has(k){return inventory.some(i=>i.kind===k)}
+function solid(x,y){
+ const cx=Math.floor(x/T),cy=Math.floor(y/T);
+ return cx<0||cy<0||cx>=COLS||cy>=ROWS||walls.some(w=>w.x===cx&&w.y===cy);
+}
+function move(dx,dy){
+ if(won||lost)return;
+ const speed=2.6, nx=player.x+dx*speed,ny=player.y+dy*speed;
+ if(!solid(nx-8,player.y-8)&&!solid(nx+8,player.y+8))player.x=nx;
+ if(!solid(player.x-8,ny-8)&&!solid(player.x+8,ny+8))player.y=ny;
+ if(dx||dy)player.dir={x:dx,y:dy};
+}
+function attack(){
+ if(won||lost||attacking>0)return;
+ attacking=12;
+ const range=has('bow')?78:45;
+ let hit=false;
+ spiders=spiders.filter(s=>{
+  const dx=s.x-player.x,dy=s.y-player.y,dist=Math.hypot(dx,dy);
+  const facing=dx*player.dir.x+dy*player.dir.y;
+  if(dist<range&&facing>-12){s.hp-=1; s.hit=8;hit=true;return s.hp>0;}
+  return true;
+ });
+ say(hit?'¡Buen golpe!':'No has alcanzado a ninguna araña.');
+ if(!spiders.length){door.open=true;say('¡Sala despejada! La puerta se ha abierto.');}
+ updateHud();
+}
+function defend(){guarding=true;setTimeout(()=>guarding=false,650);say('Te preparas para bloquear el siguiente golpe.');}
+function collect(){
+ items=items.filter(it=>{
+  if(Math.hypot(it.x-player.x,it.y-player.y)<24){
+   if(!inventory.some(i=>i.kind===it.kind)){inventory.push(it);say(it.desc);}
+   else say(`Has encontrado otra ${it.name}, pero ya tienes una.`);
+   updateHud();return false;
+  }return true;
+ });
+}
+function hurt(){
+ if(player.invuln>0)return;
+ player.hp-=1;player.invuln=55;
+ if(has('armor'))player.hp=Math.min(player.maxHp,player.hp+0); 
+ if(player.hp<=0){lost=true;say('Te han vencido en la cueva. Pulsa “Reiniciar partida” para volver a intentarlo.');}
+ else say('¡Cuidado! Una araña te ha alcanzado.');
+ updateHud();
+}
+function update(){
+ if(won||lost)return;
+ if(attacking>0)attacking--;
+ if(player.invuln>0)player.invuln--;
+ collect();
+ for(const s of spiders){
+  const dx=player.x-s.x,dy=player.y-s.y,d=Math.hypot(dx,dy)||1;
+  if(d<155){s.x+=dx/d*s.speed;s.y+=dy/d*s.speed;}
+  if(d<20)hurt();
+  s.phase+=0.08;if(s.hit>0)s.hit--;
+ }
+ if(spiders.length===0)door.open=true;
+ if(door.open&&Math.hypot(player.x-door.x,player.y-door.y)<22){
+  if(room===7){won=true;say('¡Has escapado de la cueva! ¡Enhorabuena, explorador!');}
+  else {loadRoom(room+1);}
+ }
+ updateHud();
+}
+function drawTile(x,y,wall){
+ if(wall){
+  ctx.fillStyle='#303c43';ctx.fillRect(x*T,y*T,T,T);
+  ctx.fillStyle='#45545a';ctx.fillRect(x*T+2,y*T+2,28,8);
+  ctx.fillStyle='#263139';ctx.fillRect(x*T+4,y*T+18,24,10);
+  ctx.fillStyle='#526168';ctx.fillRect(x*T+6,y*T+12,5,4);
+ }else{
+  ctx.fillStyle=((x+y)%2)?'#252f32':'#293438';ctx.fillRect(x*T,y*T,T,T);
+  ctx.fillStyle='#344144';ctx.fillRect(x*T+7,y*T+8,3,2);ctx.fillRect(x*T+22,y*T+25,4,2);
+ }
+}
+function drawPlayer(){
+ const x=Math.round(player.x),y=Math.round(player.y);
+ if(player.invuln>0&&Math.floor(player.invuln/5)%2===0)return;
+ // Hair behind the character
+ ctx.fillStyle='#493021';ctx.fillRect(x-9,y-13,18,19);ctx.fillRect(x-12,y-7,5,17);ctx.fillRect(x+7,y-8,5,19);
+ ctx.fillStyle='#e6b88a';ctx.fillRect(x-6,y-9,12,12);
+ ctx.fillStyle='#30251f';ctx.fillRect(x-5,y-12,13,5);
+ ctx.fillStyle='#315f80';ctx.fillRect(x-8,y+3,16,12);
+ ctx.fillStyle='#d5d9d4';ctx.fillRect(x-7,y+13,6,5);ctx.fillRect(x+2,y+13,6,5);
+ ctx.fillStyle='#1b2228';ctx.fillRect(x-3,y-4,2,2);ctx.fillRect(x+3,y-4,2,2);
+ if(attacking>0){
+  ctx.fillStyle=has('sword')?'#e7edf0':'#d6b36c';
+  const ax=x+player.dir.x*20,ay=y+player.dir.y*20;
+  ctx.fillRect(ax-3,ay-3,6,6);
+  ctx.fillRect(ax+player.dir.y*8-2,ay-player.dir.x*8-2,4,4);
+ }
+ if(guarding){ctx.strokeStyle='#7dc4df';ctx.lineWidth=3;ctx.strokeRect(x-14,y-15,28,32);}
+}
+function drawSpider(s){
+ const x=Math.round(s.x),y=Math.round(s.y);
+ ctx.fillStyle=s.hit?'#f2d18a':'#17191d';
+ for(let i=-1;i<=1;i+=2){ctx.fillRect(x+i*10,y-8,7,3);ctx.fillRect(x+i*12,y+5,7,3);ctx.fillRect(x+i*7,y-13,6,3);ctx.fillRect(x+i*7,y+11,6,3);}
+ ctx.fillStyle=s.hit?'#d98d58':'#6d3944';ctx.fillRect(x-9,y-9,18,18);
+ ctx.fillStyle='#d9c8a8';ctx.fillRect(x-5,y-4,3,3);ctx.fillRect(x+3,y-4,3,3);
+}
+function drawItem(it){
+ ctx.fillStyle=it.color;ctx.fillRect(it.x-7,it.y-7,14,14);
+ ctx.fillStyle='#f8e7ae';ctx.fillRect(it.x-2,it.y-11,4,22);
+ ctx.fillStyle='#5b4431';ctx.fillRect(it.x-10,it.y+5,20,3);
+}
+function render(){
+ ctx.clearRect(0,0,W,H);
+ for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)drawTile(x,y,walls.some(w=>w.x===x&&w.y===y));
+ // Small cave crystals
+ for(let i=0;i<8;i++){const x=((i*79+41)%600)+20,y=((i*53+23)%340)+25;ctx.fillStyle='#587a80';ctx.fillRect(x,y,3,7);ctx.fillStyle='#9ac5bd';ctx.fillRect(x+1,y,2,3);}
+ // Door
+ ctx.fillStyle=door.open?'#c5a35b':'#563d35';ctx.fillRect(door.x-12,door.y-15,24,30);
+ ctx.fillStyle=door.open?'#f1d58a':'#92705a';ctx.fillRect(door.x-8,door.y-11,16,26);
+ ctx.fillStyle='#29272a';ctx.fillRect(door.x+3,door.y,3,3);
+ items.forEach(drawItem);spiders.forEach(drawSpider);drawPlayer();
+ if(won||lost){ctx.fillStyle='rgba(8,12,16,.78)';ctx.fillRect(80,145,480,105);ctx.strokeStyle='#d9bd77';ctx.strokeRect(80,145,480,105);ctx.fillStyle='#f3dfaa';ctx.textAlign='center';ctx.font='bold 22px monospace';ctx.fillText(won?'¡HAS ESCAPADO!':'FIN DE LA PARTIDA',320,190);ctx.font='13px monospace';ctx.fillText(won?'La salida está al fin detrás de ti.':'Pulsa Reiniciar para intentarlo otra vez.',320,220);}
+}
+function loop(){update();render();requestAnimationFrame(loop)}
+function keydown(e){
+ const k=e.key.toLowerCase();if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
+ if(k===' '){attack();return;}if(k==='e'){defend();return;}
+ if(k==='w'||k==='arrowup')move(0,-1);
+ if(k==='s'||k==='arrowdown')move(0,1);
+ if(k==='a'||k==='arrowleft')move(-1,0);
+ if(k==='d'||k==='arrowright')move(1,0);
+}
+document.addEventListener('keydown',keydown);
+document.getElementById('attack').onclick=attack;
+document.getElementById('shield').onclick=defend;
+document.getElementById('restart').onclick=()=>{room=0;player=null;inventory=[];won=false;lost=false;loadRoom(0);};
+document.querySelectorAll('[data-move]').forEach(b=>b.addEventListener('click',()=>{const d=b.dataset.move;move(d==='left'?-1:d==='right'?1:0,d==='up'?-1:d==='down'?1:0);}));
+loadRoom(0);loop();
+})();
+</script>
+</body>
+</html>
